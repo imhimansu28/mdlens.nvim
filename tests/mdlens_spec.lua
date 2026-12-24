@@ -166,7 +166,7 @@ test('uneven pipe tables align columns with inline padding and top/bottom box bo
       local txt = d.virt_text[1][1]
       if txt:find '^├' then
         mid_border = txt
-      elseif d.virt_text_pos == 'inline' and txt:match '^ +$' then
+      elseif d.virt_text_pos == 'inline' and d.conceal == '' and #d.virt_text == 2 and txt:match '^ +$' and d.virt_text[2][1] == '│' then
         pad_count = pad_count + 1
       end
     end

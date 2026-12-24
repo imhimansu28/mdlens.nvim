@@ -291,7 +291,8 @@ local function render_table(bufnr, node, cursor_row)
   -- Pass 2: align columns with inline padding and draw clean box-drawing borders.
   for _, info in ipairs(rows) do
     if info.kind == 'pipe_table_header' then
-      vim.api.nvim_buf_set_extmark(bufnr, ns, info.row, 0, { line_hl_group = 'MdLensTableHead', hl_eol = true })
+      -- Highlight only across the table row width instead of extending past the right border.
+      vim.api.nvim_buf_set_extmark(bufnr, ns, info.row, 0, { end_col = #info.line, hl_group = 'MdLensTableHead' })
     end
 
     if info.row ~= cursor_row then
@@ -303,21 +304,21 @@ local function render_table(bufnr, node, cursor_row)
           virt_text_pos = 'inline',
         })
       else
+        local pad_hl = info.kind == 'pipe_table_header' and 'MdLensTableHead' or 'Normal'
         for i, pc in ipairs(info.pipes) do
-          vim.api.nvim_buf_set_extmark(bufnr, ns, info.row, pc, {
-            virt_text = { { '│', 'MdLensTableBorder' } },
-            virt_text_pos = 'overlay',
-          })
-          -- Pad cell right before its closing pipe so every column lines up vertically.
-          if i > 1 and info.vis_widths[i - 1] then
-            local pad = col_widths[i - 1] - info.vis_widths[i - 1]
-            if pad > 0 then
-              vim.api.nvim_buf_set_extmark(bufnr, ns, info.row, pc, {
-                virt_text = { { string.rep(' ', pad), info.kind == 'pipe_table_header' and 'MdLensTableHead' or 'Normal' } },
-                virt_text_pos = 'inline',
-              })
-            end
+          -- Conceal the raw `|` and emit `<padding>│` inline so there is only one aligned border.
+          local pad = (i > 1 and info.vis_widths[i - 1]) and math.max(0, col_widths[i - 1] - info.vis_widths[i - 1]) or 0
+          local chunks = {}
+          if pad > 0 then
+            table.insert(chunks, { string.rep(' ', pad), pad_hl })
           end
+          table.insert(chunks, { '│', 'MdLensTableBorder' })
+          vim.api.nvim_buf_set_extmark(bufnr, ns, info.row, pc, {
+            end_col = pc + 1,
+            conceal = '',
+            virt_text = chunks,
+            virt_text_pos = 'inline',
+          })
         end
       end
     end
