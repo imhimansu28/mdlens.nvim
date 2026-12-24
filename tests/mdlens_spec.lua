@@ -76,7 +76,7 @@ test('auto-renders markdown with conceallevel=2, empty concealcursor, and editab
         has_unchecked = true
       elseif txt == '☑ ' then
         has_checked = true
-      elseif txt:find('├───┼───┤', 1, true) then
+      elseif txt:find('├', 1, true) and txt:find('┼', 1, true) and txt:find('┤', 1, true) then
         has_table_delim = true
       end
     end
@@ -136,6 +136,45 @@ test('live editing updates rendered extmarks', function()
   vim.api.nvim_buf_set_lines(buf, 0, 1, false, { '# Now a heading' })
   mdlens.render(buf)
   assert(#vim.api.nvim_buf_get_extmarks(buf, ns, { 0, 0 }, { 0, -1 }, {}) == 2)
+end)
+
+test('uneven pipe tables align columns with inline padding and top/bottom box borders', function()
+  local buf = make_md_buf {
+    '',
+    '| Key | Action |',
+    '|---|---|',
+    '| `gd` | Go to definition |',
+    '| `<leader>nh` | Notification history |',
+  }
+  local ns = vim.api.nvim_get_namespaces()['mdlens']
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  mdlens.render(buf)
+
+  local all = vim.api.nvim_buf_get_extmarks(buf, ns, 0, -1, { details = true })
+  local top_border, mid_border, bot_border, pad_count = nil, nil, nil, 0
+  for _, mark in ipairs(all) do
+    local d = mark[4]
+    if d.virt_lines and d.virt_lines[1] and d.virt_lines[1][1] then
+      local txt = d.virt_lines[1][1][1]
+      if txt:find '^┌' then
+        top_border = txt
+      elseif txt:find '^└' then
+        bot_border = txt
+      end
+    end
+    if d.virt_text and d.virt_text[1] then
+      local txt = d.virt_text[1][1]
+      if txt:find '^├' then
+        mid_border = txt
+      elseif d.virt_text_pos == 'inline' and txt:match '^ +$' then
+        pad_count = pad_count + 1
+      end
+    end
+  end
+  assert(top_border and mid_border and bot_border, 'expected top, middle, and bottom table borders')
+  assert(vim.fn.strdisplaywidth(top_border) == vim.fn.strdisplaywidth(mid_border), 'top and mid borders must match width')
+  assert(vim.fn.strdisplaywidth(top_border) == vim.fn.strdisplaywidth(bot_border), 'top and bottom borders must match width')
+  assert(pad_count >= 3, 'expected inline padding extmarks for shorter cells, got ' .. pad_count)
 end)
 
 test('non-markdown buffers are left untouched', function()

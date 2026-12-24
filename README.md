@@ -11,7 +11,7 @@ A lightweight, zero-dependency in-place Markdown renderer for Neovim powered by 
 - **Lists & Checkboxes**: Nested bullets (`•`, `◦`, `▪`) and task checkboxes (`☐` / `☑`).
 - **Blockquotes & Horizontal Rules**: Vertical quote bars (`▎`) and full-width horizontal rules (`─`).
 - **Fenced Code Blocks**: Tinted code-block background, language badge header above the code body, and native Tree-sitter syntax highlighting for injected languages.
-- **Pipe Tables**: Highlighted header row, box-drawing `│` column borders, and `├───┼───┤` delimiter lines.
+- **Pipe Tables**: Auto-aligned column padding (accounting for concealed inline code/bold/links), full box-drawing frame (`┌─┬─┐`, `├─┼─┤`, `└─┴─┘`), highlighted header row, and `│` column borders — all without mutating buffer text.
 - **Raw Source While Editing**: `concealcursor = ''` + cursor-line extmark skipping reveals raw syntax on the active line automatically, plus `:MdLens` to toggle the entire buffer between rendered and raw views.
 - **Theme-Agnostic**: All `MdLens*` highlight groups use `default = true` links to standard Neovim / Tree-sitter highlight groups so both light and dark colorschemes work out of the box.
 
@@ -93,7 +93,6 @@ nvim --headless -u NONE -c 'set rtp^=.' -l tests/mdlens_spec.lua
 ## Limitations
 
 - **Terminal cell height**: Terminal Neovim uses a single font size, so headings cannot be scaled larger than body text (distinguished by highlight groups and level markers instead).
-- **Table alignment**: Pipe borders are overlaid in place without modifying buffer text, so columns with uneven raw widths are not auto-padded visually.
 - **Fenced code highlighting**: Syntax highlighting inside fenced code blocks depends on the inner language's Tree-sitter parser being installed.
 - **Not rendered**: Inline images, LaTeX math, raw HTML blocks, and Setext (`===` / `---` underline) headings.
 

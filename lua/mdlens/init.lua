@@ -209,36 +209,114 @@ local function render_code_block(bufnr, node, cursor_row)
   end
 end
 
+-- Estimate a table cell's visible display width after Tree-sitter `markdown_inline` conceals.
+---@param raw string
+---@return integer
+local function visible_cell_width(raw)
+  local text = raw
+  -- Links `[label](url)` conceal `[`, `]`, and `(url)`, leaving `label`.
+  text = text:gsub('%[([^%]]+)%]%([^%)]+%)', '%1')
+  -- Inline code `` `x` ``, bold `**x**`, strikethrough `~~x~~`, italic `*x*` conceal their markers.
+  text = text:gsub('`([^`]+)`', '%1')
+  text = text:gsub('%*%*([^%*]+)%*%*', '%1')
+  text = text:gsub('~~([^~]+)~~', '%1')
+  text = text:gsub('%*([^%*]+)%*', '%1')
+  return vim.fn.strdisplaywidth(text)
+end
+
+-- Build a horizontal box-drawing border line matching `col_widths`.
+---@param col_widths integer[]
+---@param left string
+---@param mid string
+---@param right string
+---@return string
+local function table_border(col_widths, left, mid, right)
+  local parts = {}
+  for _, w in ipairs(col_widths) do
+    table.insert(parts, string.rep('─', w))
+  end
+  return left .. table.concat(parts, mid) .. right
+end
+
 ---@param bufnr integer
 ---@param node TSNode
 ---@param cursor_row integer
 local function render_table(bufnr, node, cursor_row)
+  local rows = {}
+  local col_widths = {}
+  local first_row, last_row = nil, nil
+
+  -- Pass 1: collect every row's pipe columns and compute max visible width per column.
   for child in node:iter_children() do
     local t = child:type()
-    local row = child:range()
+    if t == 'pipe_table_header' or t == 'pipe_table_delimiter_row' or t == 'pipe_table_row' then
+      local row = child:range()
+      first_row = first_row or row
+      last_row = row
+      local line = vim.api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1] or ''
+      local pipes = {}
+      for cell in child:iter_children() do
+        if cell:type() == '|' then
+          local _, pc = cell:range()
+          table.insert(pipes, pc)
+        end
+      end
 
-    if t == 'pipe_table_header' then
-      vim.api.nvim_buf_set_extmark(bufnr, ns, row, 0, { line_hl_group = 'MdLensTableHead', hl_eol = true })
+      local vis_widths = {}
+      if t ~= 'pipe_table_delimiter_row' then
+        for i = 1, #pipes - 1 do
+          local slice = line:sub(pipes[i] + 2, pipes[i + 1])
+          local w = visible_cell_width(slice)
+          vis_widths[i] = w
+          col_widths[i] = math.max(col_widths[i] or 3, w)
+        end
+      end
+      table.insert(rows, { kind = t, row = row, line = line, pipes = pipes, vis_widths = vis_widths })
+    end
+  end
+
+  if #col_widths == 0 or not first_row or not last_row then
+    return
+  end
+
+  -- Top and bottom box borders framing the whole table.
+  vim.api.nvim_buf_set_extmark(bufnr, ns, first_row, 0, {
+    virt_lines = { { { table_border(col_widths, '┌', '┬', '┐'), 'MdLensTableBorder' } } },
+    virt_lines_above = true,
+  })
+  vim.api.nvim_buf_set_extmark(bufnr, ns, last_row, 0, {
+    virt_lines = { { { table_border(col_widths, '└', '┴', '┘'), 'MdLensTableBorder' } } },
+  })
+
+  -- Pass 2: align columns with inline padding and draw clean box-drawing borders.
+  for _, info in ipairs(rows) do
+    if info.kind == 'pipe_table_header' then
+      vim.api.nvim_buf_set_extmark(bufnr, ns, info.row, 0, { line_hl_group = 'MdLensTableHead', hl_eol = true })
     end
 
-    if row ~= cursor_row then
-      if t == 'pipe_table_delimiter_row' then
-        local line = vim.api.nvim_buf_get_lines(bufnr, row, row + 1, false)[1] or ''
-        local drawn = line:gsub('|', '┼'):gsub('[-:]', '─')
-        -- Use clean left/right tee caps on the outer table edges.
-        drawn = drawn:gsub('^┼', '├'):gsub('┼$', '┤')
-        vim.api.nvim_buf_set_extmark(bufnr, ns, row, 0, {
-          virt_text = { { drawn, 'MdLensTableBorder' } },
-          virt_text_pos = 'overlay',
+    if info.row ~= cursor_row then
+      if info.kind == 'pipe_table_delimiter_row' then
+        vim.api.nvim_buf_set_extmark(bufnr, ns, info.row, 0, {
+          end_col = #info.line,
+          conceal = '',
+          virt_text = { { table_border(col_widths, '├', '┼', '┤'), 'MdLensTableBorder' } },
+          virt_text_pos = 'inline',
         })
-      elseif t == 'pipe_table_header' or t == 'pipe_table_row' then
-        for cell in child:iter_children() do
-          if cell:type() == '|' then
-            local pr, pc = cell:range()
-            vim.api.nvim_buf_set_extmark(bufnr, ns, pr, pc, {
-              virt_text = { { '│', 'MdLensTableBorder' } },
-              virt_text_pos = 'overlay',
-            })
+      else
+        for i, pc in ipairs(info.pipes) do
+          vim.api.nvim_buf_set_extmark(bufnr, ns, info.row, pc, {
+            virt_text = { { '│', 'MdLensTableBorder' } },
+            virt_text_pos = 'overlay',
+          })
+          -- Pad cell right before its closing pipe so every column lines up vertically.
+          if i > 1 and info.vis_widths[i - 1] then
+            local pad = col_widths[i - 1] - info.vis_widths[i - 1]
+            if pad > 0 then
+              vim.api.nvim_buf_set_extmark(bufnr, ns, info.row, pc, {
+                virt_text = { { string.rep(' ', pad), info.kind == 'pipe_table_header' and 'MdLensTableHead' or 'Normal' } },
+                virt_text_pos = 'inline',
+              })
+            end
           end
         end
       end
